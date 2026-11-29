@@ -12,7 +12,12 @@ OUT_DIR   where the server's files go:
                                       embedded (open.mp custom models need it)
             models/artconfig.txt      AddSimpleModel lines for them
             filterscripts/osa.pwn     the filterscript placing every object
-                                      (streamer plugin)
+                                      (streamer plugin; open.mp, or SA-MP
+                                      0.3.DL, with the custom models)
+            filterscripts/osa_nodl.pwn  the same with the game's own models
+                                      only: OSA's furniture and fittings,
+                                      without its new rooms (SA-MP 0.3.7, or
+                                      open.mp without custom models)
 
 What it takes: the objects OSA places in the world, data/maps/OSA.ipl and
 data/maps/osa_houses.ipl: rooms, furniture, fittings. The game's own models
@@ -207,21 +212,30 @@ def main(osa, game, out):
             objects.append((model, x, y, z, *rot, interior, max(dist, 100.0)))
 
     write_filterscript(os.path.join(out, 'filterscripts', 'osa.pwn'), objects, len(custom))
-    print(f'osa2omp: {len(custom)} custom models, {len(objects)} objects -> {out}')
+    vanilla = [o for o in objects if o[0] > 0]
+    write_filterscript(os.path.join(out, 'filterscripts', 'osa_nodl.pwn'), vanilla, 0,
+                       note='The game\'s own models only (no custom models: SA-MP 0.3.7 clients): OSA\'s '
+                            'furniture and fittings, without its new rooms.')
+    print(f'osa2omp: {len(custom)} custom models, {len(objects)} objects ({len(vanilla)} of the game\'s own '
+          f'models, osa_nodl.pwn) -> {out}')
     for m in missing:
         print('osa2omp: note:', m)
 
 
-def write_filterscript(path, objects, n_custom):
+def write_filterscript(path, objects, n_custom, note=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     chunk = 400
     with open(path, 'w') as f:
         f.write(f'''// Open San Andreas: its interiors and furniture in the world (OSA Team,
 // andre500; https://libertycity.net/files/gta-san-andreas/97979). Made by
-// tools/osa2omp.py: {len(objects)} objects, {n_custom} of them OSA's own models (artconfig.txt,
-// models/osa). Needs the streamer plugin (Incognito).
+// tools/osa2omp.py: {len(objects)} objects{f", {n_custom} custom models (artconfig.txt, models/osa)" if n_custom else ""}.
+// {note or "Needs the custom models (open.mp, or SA-MP 0.3.DL)."}
+// Needs the streamer plugin (Incognito).
 
-#include <open.mp>
+#tryinclude <open.mp>
+#if !defined _INC_open_mp
+	#include <a_samp>
+#endif
 #include <streamer>
 
 ''')

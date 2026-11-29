@@ -7,6 +7,18 @@ Los Santos, streamed to every player.
 This repository holds the converter only. You run it on your own OSA download and your own copy of the game; no OSA
 or Rockstar files are in it.
 
+## Releases
+
+Two ready-made builds, made from Open San Andreas 1.0.7 (HOTFIX):
+
+| Release | For | Contents |
+| --- | --- | --- |
+| **0.3.7** (`osa-omp-0.3.7.zip`) | SA-MP 0.3.7 clients, or open.mp without custom models | `filterscripts/osa_nodl.pwn` and `.amx`: OSA's furniture and fittings (3,416 objects, the game's own models), without its new rooms |
+| **DL** (`osa-omp-dl.zip`) | open.mp, or SA-MP 0.3.DL | `filterscripts/osa.pwn` and `.amx` (all 3,928 objects), `models/osa` (OSA's 268 models with their collisions), `models/artconfig.txt` |
+
+Both need the streamer plugin on the server. The DL release carries OSA's models and some of the game's texture
+dictionaries, so it stays in this private repository.
+
 ## Making the server files
 
 ```sh
@@ -23,7 +35,8 @@ It writes:
 | --- | --- |
 | `out/models/osa/*.dff`, `*.txd` | OSA's 268 models, each with its collision embedded (open.mp's custom models take it from the DFF) |
 | `out/models/artconfig.txt` | an `AddSimpleModel` line per model, numbered `-<OSA's id>` |
-| `out/filterscripts/osa.pwn` | the filterscript placing OSA's 3,928 objects |
+| `out/filterscripts/osa.pwn` | the filterscript placing OSA's 3,928 objects (with the custom models) |
+| `out/filterscripts/osa_nodl.pwn` | the same with the game's own models only: 3,416 objects, for SA-MP 0.3.7 clients |
 
 ## Installing on the server
 
