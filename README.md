@@ -1,63 +1,50 @@
 # Open San Andreas for open.mp
 
 [Open San Andreas](https://libertycity.net/files/gta-san-andreas/97979-open-san-andreas-interiors-in-the-style.html)'s
-interiors and furniture as server-side objects on an open.mp server: the rooms, fittings and furniture OSA places in
-Los Santos, streamed to every player.
+interiors and furniture as server-side objects on an open.mp (or SA-MP 0.3.7) server. Everything is placed and removed
+by the server: players install nothing and download nothing.
 
-This repository holds the converter only. You run it on your own OSA download and your own copy of the game; no OSA
-or Rockstar files are in it.
+## Release
 
-## Releases
+**v1.0.7** (`osa-omp-1.0.7.zip`), made from Open San Andreas 1.0.7 (HOTFIX):
 
-Two ready-made builds, made from Open San Andreas 1.0.7 (HOTFIX):
+- `filterscripts/osa.pwn` and `osa.amx`
 
-| Release | For | Contents |
-| --- | --- | --- |
-| **0.3.7** (`osa-omp-0.3.7.zip`) | SA-MP 0.3.7 clients, or open.mp without custom models | `filterscripts/osa_nodl.pwn` and `.amx`: OSA's furniture and fittings (3,416 objects, the game's own models), without its new rooms |
-| **DL** (`osa-omp-dl.zip`) | open.mp, or SA-MP 0.3.DL | `filterscripts/osa.pwn` and `.amx` (all 3,928 objects), `models/osa` (OSA's 268 models with their collisions), `models/artconfig.txt` |
+It goes into the server folder only:
 
-Both need the streamer plugin on the server. The DL release carries OSA's models and some of the game's texture
-dictionaries, so it stays in this private repository.
+1. Copy `filterscripts/osa.amx` into the server's `filterscripts` folder.
+2. Install the [streamer plugin](https://github.com/samp-incognito/samp-streamer-plugin).
+3. On open.mp, add `"osa"` to `config.json`'s `pawn.side_scripts`. On SA-MP, add `osa` to the `filterscripts` line
+   of `server.cfg`.
 
-## Making the server files
+## What the filterscript does
+
+- Places the 3,416 objects OSA puts in the world (`OSA.ipl`, `osa_houses.ipl`) that are the game's own models:
+  furniture, fittings and interior pieces.
+- Makes OSA's changes to the game's own map (its `OSAScripts.ini` `[Map]`), for each player who joins:
+  - The 45 doors, trees, lamps and other objects OSA moves out of its rooms are removed where they stood. The 19 that
+    OSA moves rather than sinks are placed where it puts them.
+  - The 10 street buildings OSA rebuilds are removed, with their far-away versions (20 models), so the rooms behind
+    them can be entered. Define `OSA_REMOVE_BUILDINGS 0` to keep them.
+
+Not included, because these would need players' games changed:
+
+- OSA's own new models: its rebuilt facades and room shells (512 objects), which reach players only as custom-model
+  downloads.
+- The entrance markers OSA removes.
+- Its mirrors, the rain stopping under roofs, and its lighting and occluder changes.
+- The scripts of its plugin (OSAScripts.asi): shops and missions in multiplayer run on the server's own scripts.
+
+## Making it yourself
 
 ```sh
 python3 tools/osa2omp.py "/path/to/OSA" "/path/to/GTA San Andreas" out
 ```
 
-- `/path/to/OSA`: the `OSA` folder from the Open San Andreas archive (the one with `OSA.txt`).
-- `/path/to/GTA San Andreas`: your game folder (some OSA models use the game's own texture dictionaries).
-- `out`: the folder the server files are written to.
+- `/path/to/OSA`: the `OSA` folder from the Open San Andreas archive (the one with `OSAScripts.ini`).
+- `/path/to/GTA San Andreas`: your game folder (for the far-away versions of the buildings OSA rebuilds).
 
-It writes:
-
-| File | What it is |
-| --- | --- |
-| `out/models/osa/*.dff`, `*.txd` | OSA's 268 models, each with its collision embedded (open.mp's custom models take it from the DFF) |
-| `out/models/artconfig.txt` | an `AddSimpleModel` line per model, numbered `-<OSA's id>` |
-| `out/filterscripts/osa.pwn` | the filterscript placing OSA's 3,928 objects (with the custom models) |
-| `out/filterscripts/osa_nodl.pwn` | the same with the game's own models only: 3,416 objects, for SA-MP 0.3.7 clients |
-
-## Installing on the server
-
-1. Copy `out/models/osa` into the server's `models` folder, and add the lines of `out/models/artconfig.txt` to its
-   `models/artconfig.txt`.
-2. Copy `out/filterscripts/osa.pwn` into `filterscripts`, compile it (it needs the
-   [streamer plugin](https://github.com/samp-incognito/samp-streamer-plugin) and its include), and add `osa` to
-   `config.json`'s `pawn.side_scripts` (or `filterscripts` in `server.cfg`).
-3. Players download the models when they join (about 150 MB, once).
-
-## What it takes, and what it doesn't
-
-Taken: everything OSA places in the world (`OSA.ipl`, `osa_houses.ipl`). The game's own models among them, such as
-shelves, chairs and interior pieces, are placed as they are. OSA's new models become custom models.
-
-Not taken:
-
-- OSA's changes to the game's own buildings.
-- Its mirrors, the rain stopping under roofs, and its interior lighting.
-- The scripts of its plugin (OSAScripts.asi), such as shopkeepers and missions inside the buildings. In multiplayer,
-  shops run on the server's own scripts.
+It writes `out/filterscripts/osa.pwn`. Compile it with the server's Pawn compiler and the streamer include.
 
 ## Credits
 

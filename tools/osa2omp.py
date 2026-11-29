@@ -1,41 +1,34 @@
 #!/usr/bin/env python3
-"""Open San Andreas's interiors and furniture for an open.mp server.
+"""Open San Andreas's interiors and furniture as server-side objects for an
+open.mp (or SA-MP 0.3.7) server: nothing for players to install or download.
 
     tools/osa2omp.py OSA_DIR GAME_DIR OUT_DIR
 
 OSA_DIR   the OSA folder of your Open San Andreas download (the one with
-          OSA.txt, data/ and models/)
-GAME_DIR  your GTA San Andreas folder (for the game's own texture
-          dictionaries some OSA models use)
-OUT_DIR   where the server's files go:
-            models/osa/*.dff, *.txd   OSA's models, each with its collision
-                                      embedded (open.mp custom models need it)
-            models/artconfig.txt      AddSimpleModel lines for them
-            filterscripts/osa.pwn     the filterscript placing every object
-                                      (streamer plugin; open.mp, or SA-MP
-                                      0.3.DL, with the custom models)
-            filterscripts/osa_nodl.pwn  the same with the game's own models
-                                      only: OSA's furniture and fittings,
-                                      without its new rooms (SA-MP 0.3.7, or
-                                      open.mp without custom models)
+          OSA.txt, OSAScripts.ini, data/ and models/)
+GAME_DIR  your GTA San Andreas folder (the game's map, for the far-away
+          versions (LODs) of the buildings OSA rebuilds)
+OUT_DIR   where the server's files go: filterscripts/osa.pwn
 
-What it takes: the objects OSA places in the world, data/maps/OSA.ipl and
-data/maps/osa_houses.ipl: rooms, furniture, fittings. The game's own models
-among them (shelves, chairs, interior pieces) are placed as they are; OSA's
-new models (data/maps/OSA.ide) become custom models, numbered -<OSA's id>.
-Not taken: OSA's changes to the game's own buildings, its mirrors, rain and
-lighting, and the scripts of its plugin (shops and missions run on the
-server's own scripts in multiplayer).
+The filterscript, with the streamer plugin:
+- places the objects OSA puts in the world (data/maps/OSA.ipl,
+  osa_houses.ipl) that are the game's own models: furniture, fittings,
+  interior pieces. OSA's own new models can only reach players as custom
+  models (a download), so they are left out;
+- makes OSA's changes to the game's own map that a server can make
+  (OSAScripts.ini's [Map]): the doors, trees, lamps and other objects it
+  moves out of its rooms (removed for each player where they stood, placed
+  where OSA puts them), and the street buildings it rebuilds (removed for
+  each player with their far-away versions, so the rooms behind them can be
+  entered; OSA_REMOVE_BUILDINGS 0 keeps them).
+Not made (players' games would need changing): OSA's rebuilt facades and
+rooms (its own models), the entrance markers it removes, its mirrors, rain,
+lighting and occluder changes, and its plugin's scripts.
 """
 import math
 import os
-import re
 import struct
 import sys
-
-COLLISION_PLUGIN = 0x0253F2FA
-CLUMP, EXTENSION = 0x10, 0x03
-BASE_MODEL = 1337  # shown where a player hasn't downloaded the custom model
 
 
 def sections(path):
@@ -59,79 +52,12 @@ def fields(line):
     return [f.strip() for f in line.split(',')]
 
 
-def walk_files(root):
-    found = {}
-    for d, _, files in os.walk(root):
-        for f in files:
-            found.setdefault(f.lower(), os.path.join(d, f))
-    return found
-
-
-def img_entries(path):
-    """{entry name (lower case): (offset, size) in bytes} of a version 2 IMG."""
-    with open(path, 'rb') as f:
-        head = f.read(8)
-        if head[:4] != b'VER2':
-            return {}
-        n = struct.unpack_from('<I', head, 4)[0]
-        d = f.read(n * 32)
-    out = {}
-    for i in range(n):
-        off, ss, sa = struct.unpack_from('<IHH', d, i * 32)
-        name = d[i * 32 + 8:i * 32 + 32].split(b'\0')[0].decode('latin1').lower()
-        out[name] = (off * 2048, (ss or sa) * 2048)
-    return out
-
-
-def col_models(path):
-    """{model name (lower case): its COL record} of a .col file."""
-    d = open(path, 'rb').read()
-    out, o = {}, 0
-    while o + 8 <= len(d) and d[o:o + 3] == b'COL':
-        size = struct.unpack_from('<I', d, o + 4)[0]
-        name = d[o + 8:o + 30].split(b'\0')[0].decode('latin1').lower()
-        out.setdefault(name, d[o:o + 8 + size])
-        o += 8 + size
-    return out
-
-
-def embed_collision(dff, col):
-    """The DFF with col as its clump's Collision Model plugin (what open.mp's
-    custom models read their collision from)."""
-    t, size, ver = struct.unpack_from('<III', dff, 0)
-    if t != CLUMP:
-        raise ValueError('not a clump')
-    body = bytearray(dff[12:12 + size])
-    # The clump's children; the extension is its last.
-    o, ext = 0, None
-    while o + 12 <= len(body):
-        ct, cs, _ = struct.unpack_from('<III', body, o)
-        if ct == EXTENSION:
-            ext = o
-        o += 12 + cs
-    chunk = struct.pack('<III', COLLISION_PLUGIN, len(col), ver) + col
-    if ext is None:
-        body += struct.pack('<III', EXTENSION, len(chunk), ver) + chunk
-    else:
-        es = struct.unpack_from('<I', body, ext + 4)[0]
-        # Drop a collision the model may carry already, then add this one.
-        inner, io, kept = body[ext + 12:ext + 12 + es], 0, bytearray()
-        while io + 12 <= len(inner):
-            ct, cs, _ = struct.unpack_from('<III', inner, io)
-            if ct != COLLISION_PLUGIN:
-                kept += inner[io:io + 12 + cs]
-            io += 12 + cs
-        kept += chunk
-        body[ext:ext + 12 + es] = struct.pack('<III', EXTENSION, len(kept), ver) + kept
-    return struct.pack('<III', CLUMP, len(body), ver) + bytes(body) + dff[12 + size:]
-
-
 def ipl_rotation(qx, qy, qz, qw):
-    """An IPL instance's rotation as open.mp object angles (degrees).
+    """An IPL rotation as object angles (degrees).
 
     IPL quaternions hold the inverse rotation (the game turns objects by
-    -2 acos w about the axis), so the object's own is (x, y, z, -w). open.mp
-    turns objects by the game's CMatrix::SetRotate(x, y, z), which is
+    -2 acos w about the axis), so the object's own is (x, y, z, -w). Servers
+    turn objects by the game's CMatrix::SetRotate(x, y, z), which is
     R = Rz(z) Rx(x) Ry(y); its terms give the angles back."""
     x, y, z, w = qx, qy, qz, -qw
     n = math.sqrt(x * x + y * y + z * z + w * w) or 1.0
@@ -147,90 +73,154 @@ def ipl_rotation(qx, qy, qz, qw):
     return tuple(round(math.degrees(a), 4) + 0.0 for a in (rx, ry, rz))
 
 
+# ---- the game's map: where its buildings stand, and their far-away versions
+
+def img_entries(path):
+    """[(name, offset, size)] of a version 2 IMG archive."""
+    with open(path, 'rb') as f:
+        head = f.read(8)
+        if head[:4] != b'VER2':
+            return []
+        n = struct.unpack_from('<I', head, 4)[0]
+        d = f.read(n * 32)
+    out = []
+    for i in range(n):
+        off, ss, sa = struct.unpack_from('<IHH', d, i * 32)
+        name = d[i * 32 + 8:i * 32 + 32].split(b'\0')[0].decode('latin1').lower()
+        out.append((name, off * 2048, (ss or sa) * 2048))
+    return out
+
+
+def binary_ipl(data):
+    """[(model, x, y, z, lod index)] of a streamed (binary) IPL."""
+    if data[:4] != b'bnry':
+        return []
+    n = struct.unpack_from('<i', data, 4)[0]
+    off = struct.unpack_from('<i', data, 28)[0]
+    out = []
+    for k in range(n):
+        x, y, z, _, _, _, _, model, _, lod = struct.unpack_from('<7fiii', data, off + k * 40)
+        out.append((model, x, y, z, lod))
+    return out
+
+
+class GameMap:
+    """The game's building instances: streamed ones (gta3.img's *_streamN.ipl)
+    and the area text IPLs holding their far-away versions."""
+
+    def __init__(self, game):
+        self.text = {}  # area (lower case, e.g. lae2) -> [(model, x, y, z)]
+        for d, _, files in os.walk(os.path.join(game, 'data', 'maps')):
+            for f in files:
+                if f.lower().endswith('.ipl'):
+                    insts = []
+                    for line in sections(os.path.join(d, f)).get('inst', []):
+                        p = fields(line)
+                        insts.append((int(p[0]), float(p[3]), float(p[4]), float(p[5])))
+                    self.text[f.lower()[:-4]] = insts
+        self.streamed = []  # (area, model, x, y, z, lod index)
+        img = os.path.join(game, 'models', 'gta3.img')
+        if os.path.exists(img):
+            with open(img, 'rb') as fh:
+                for name, off, size in img_entries(img):
+                    if name.endswith('.ipl') and '_stream' in name:
+                        fh.seek(off)
+                        area = name.split('_stream')[0]
+                        for model, x, y, z, lod in binary_ipl(fh.read(size)):
+                            self.streamed.append((area, model, x, y, z, lod))
+
+    def lod_of(self, model, x, y, z):
+        """(lod model, x, y, z) of the building model standing near (x, y, z)."""
+        best = None
+        for area, m, sx, sy, sz, lod in self.streamed:
+            if m != model:
+                continue
+            d = (sx - x) ** 2 + (sy - y) ** 2 + (sz - z) ** 2
+            if d < 25 and (best is None or d < best[0]):
+                best = (d, area, lod)
+        if not best or best[2] < 0:
+            return None
+        insts = self.text.get(best[1], [])
+        return insts[best[2]] if best[2] < len(insts) else None
+
+
+# ---- OSA
+
+def osa_map_edits(ini):
+    """OSAScripts.ini's [Map]: Swap (vanilla model, OSA model, x, y, z) and Move
+    (model, x, y, z, to x, y, z, quaternion) lines."""
+    swaps, moves, sec = [], [], None
+    for raw in open(ini, encoding='latin1'):
+        line = raw.split(';')[0].strip()
+        if line.startswith('['):
+            sec = line
+            continue
+        if sec != '[Map]' or '=' not in line:
+            continue
+        key, value = (s.strip() for s in line.split('=', 1))
+        v = fields(value)
+        if key == 'Swap' and len(v) >= 5:
+            swaps.append((int(v[0]), int(v[1]), float(v[2]), float(v[3]), float(v[4])))
+        elif key == 'Move' and len(v) >= 11:
+            moves.append((int(v[0]), *(float(a) for a in v[1:11])))
+    return swaps, moves
+
+
 def main(osa, game, out):
     maps = os.path.join(osa, 'data', 'maps')
-    ide = sections(os.path.join(maps, 'OSA.ide'))
-    osa_files = walk_files(osa)
-    game_imgs = {name: os.path.join(game, 'models', name) for name in ('gta3.img', 'gta_int.img')}
-    game_entries = {k: img_entries(v) for k, v in game_imgs.items() if os.path.exists(v)}
-    cols = {}
-    for name, path in osa_files.items():
-        if name.endswith('.col'):
-            for m, rec in col_models(path).items():
-                cols.setdefault(m, rec)
+    osa_models = set()
+    for sec in ('objs', 'tobj'):
+        for line in sections(os.path.join(maps, 'OSA.ide')).get(sec, []):
+            osa_models.add(int(fields(line)[0]))
 
-    def game_file(name):
-        for img, entries in game_entries.items():
-            if name in entries:
-                off, size = entries[name]
-                with open(game_imgs[img], 'rb') as f:
-                    f.seek(off)
-                    return f.read(size)
-        return None
-
-    models_dir = os.path.join(out, 'models', 'osa')
-    os.makedirs(models_dir, exist_ok=True)
-    custom = {}  # OSA id -> (name, txd, draw distance)
-    art, missing = [], []
-    for line in ide.get('objs', []) + ide.get('tobj', []):
-        f = fields(line)
-        oid, name, txd, dist = int(f[0]), f[1].lower(), f[2].lower(), float(f[3])
-        dff = osa_files.get(name + '.dff')
-        tex = osa_files.get(txd + '.txd')
-        tex_data = open(tex, 'rb').read() if tex else game_file(txd + '.txd')
-        col = cols.get(name)
-        if not dff or tex_data is None:
-            missing.append(f'{name} ({"no dff" if not dff else "no txd " + txd})')
-            continue
-        data = open(dff, 'rb').read()
-        if col:
-            data = embed_collision(data, col)
-        else:
-            missing.append(f'{name} (no collision: walked through)')
-        open(os.path.join(models_dir, name + '.dff'), 'wb').write(data)
-        tex_name = txd + '.txd'
-        if not os.path.exists(os.path.join(models_dir, tex_name)):
-            open(os.path.join(models_dir, tex_name), 'wb').write(tex_data)
-        custom[oid] = (name, txd, dist)
-        art.append(f'AddSimpleModel(-1, {BASE_MODEL}, {-oid}, "osa/{name}.dff", "osa/{tex_name}");')
-    with open(os.path.join(out, 'models', 'artconfig.txt'), 'w') as f:
-        f.write('// Open San Andreas (OSA Team, andre500): its new models, made by tools/osa2omp.py.\n')
-        f.write('\n'.join(art) + '\n')
-
-    objects = []
+    objects, left_out = [], 0
     for ipl in ('OSA.ipl', 'osa_houses.ipl'):
         path = os.path.join(maps, ipl)
         if not os.path.exists(path):
             continue
         for line in sections(path).get('inst', []):
             f = fields(line)
-            oid, interior = int(f[0]), int(f[2])
+            model, interior = int(f[0]), int(f[2])
+            if model in osa_models:
+                left_out += 1
+                continue
             x, y, z = (float(v) for v in f[3:6])
-            rot = ipl_rotation(*(float(v) for v in f[6:10]))
-            model = -oid if oid in custom else oid
-            dist = custom[oid][2] if oid in custom else 150.0
-            objects.append((model, x, y, z, *rot, interior, max(dist, 100.0)))
+            objects.append((model, x, y, z, *ipl_rotation(*(float(v) for v in f[6:10])), interior))
 
-    write_filterscript(os.path.join(out, 'filterscripts', 'osa.pwn'), objects, len(custom))
-    vanilla = [o for o in objects if o[0] > 0]
-    write_filterscript(os.path.join(out, 'filterscripts', 'osa_nodl.pwn'), vanilla, 0,
-                       note='The game\'s own models only (no custom models: SA-MP 0.3.7 clients): OSA\'s '
-                            'furniture and fittings, without its new rooms.')
-    print(f'osa2omp: {len(custom)} custom models, {len(objects)} objects ({len(vanilla)} of the game\'s own '
-          f'models, osa_nodl.pwn) -> {out}')
-    for m in missing:
-        print('osa2omp: note:', m)
+    swaps, moves = osa_map_edits(os.path.join(osa, 'OSAScripts.ini'))
+    gmap = GameMap(game)
+    buildings = []  # (model, x, y, z, radius)
+    for vanilla, _, x, y, z in swaps:
+        buildings.append((vanilla, x, y, z, 15.0))
+        lod = gmap.lod_of(vanilla, x, y, z)
+        if lod:
+            buildings.append((lod[0], lod[1], lod[2], lod[3], 15.0))
+    moved_away, moved_to = [], []
+    for model, x, y, z, nx, ny, nz, qx, qy, qz, qw in moves:
+        moved_away.append((model, x, y, z, 0.5))
+        if nz > z - 20:  # moved, not sunk under the ground
+            moved_to.append((model, nx, ny, nz, *ipl_rotation(qx, qy, qz, qw), 0))
+
+    path = os.path.join(out, 'filterscripts', 'osa.pwn')
+    write_filterscript(path, objects + moved_to, moved_away, buildings)
+    print(f'osa2omp: {len(objects)} objects of the game\'s own models ({left_out} of OSA\'s own left out), '
+          f'{len(moved_away)} moved ({len(moved_to)} placed again), {len(swaps)} rebuilt buildings '
+          f'({len(buildings)} removals with their far-away versions) -> {path}')
 
 
-def write_filterscript(path, objects, n_custom, note=None):
+def write_filterscript(path, objects, moved_away, buildings):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     chunk = 400
     with open(path, 'w') as f:
-        f.write(f'''// Open San Andreas: its interiors and furniture in the world (OSA Team,
-// andre500; https://libertycity.net/files/gta-san-andreas/97979). Made by
-// tools/osa2omp.py: {len(objects)} objects{f", {n_custom} custom models (artconfig.txt, models/osa)" if n_custom else ""}.
-// {note or "Needs the custom models (open.mp, or SA-MP 0.3.DL)."}
-// Needs the streamer plugin (Incognito).
+        f.write(f'''// Open San Andreas (OSA Team, andre500;
+// https://libertycity.net/files/gta-san-andreas/97979): its interiors and
+// furniture as server-side objects. Nothing for players to install: the
+// game's own models only. Made by tools/osa2omp.py.
+//
+// {len(objects)} objects placed (streamer plugin); for each player,
+// {len(moved_away)} objects OSA moves out of its rooms removed where they
+// stood, and (OSA_REMOVE_BUILDINGS) the {len(buildings)} models of the street
+// buildings OSA rebuilds, so the rooms behind them can be entered.
 
 #tryinclude <open.mp>
 #if !defined _INC_open_mp
@@ -238,21 +228,34 @@ def write_filterscript(path, objects, n_custom, note=None):
 #endif
 #include <streamer>
 
+#if !defined OSA_REMOVE_BUILDINGS
+	#define OSA_REMOVE_BUILDINGS 1
+#endif
+
 ''')
         names = []
         for k in range(0, len(objects), chunk):
             fn = f'OSA_Place{k // chunk}'
             names.append(fn)
             f.write(f'static {fn}()\n{{\n')
-            for (model, x, y, z, rx, ry, rz, interior, dist) in objects[k:k + chunk]:
+            for (model, x, y, z, rx, ry, rz, interior) in objects[k:k + chunk]:
                 inter = interior if interior else -1
                 f.write(f'\tCreateDynamicObject({model}, {x:.4f}, {y:.4f}, {z:.4f}, {rx:.4f}, {ry:.4f}, {rz:.4f}, '
-                        f'-1, {inter}, -1, {dist:.1f}, {dist:.1f});\n')
+                        f'-1, {inter});\n')
             f.write('}\n\n')
         f.write('public OnFilterScriptInit()\n{\n')
         for fn in names:
             f.write(f'\t{fn}();\n')
-        f.write(f'\tprint("  Open San Andreas: {len(objects)} objects placed.");\n\treturn 1;\n}}\n')
+        f.write(f'\tprint("  Open San Andreas: {len(objects)} objects placed.");\n\treturn 1;\n}}\n\n')
+        f.write('public OnPlayerConnect(playerid)\n{\n')
+        f.write('\t// The objects OSA moves out of its rooms, where they stood.\n')
+        for (model, x, y, z, r) in moved_away:
+            f.write(f'\tRemoveBuildingForPlayer(playerid, {model}, {x:.4f}, {y:.4f}, {z:.4f}, {r:.2f});\n')
+        f.write('#if OSA_REMOVE_BUILDINGS\n')
+        f.write('\t// The street buildings OSA rebuilds, and their far-away versions.\n')
+        for (model, x, y, z, r) in buildings:
+            f.write(f'\tRemoveBuildingForPlayer(playerid, {model}, {x:.4f}, {y:.4f}, {z:.4f}, {r:.2f});\n')
+        f.write('#endif\n\treturn 1;\n}\n')
 
 
 if __name__ == '__main__':
